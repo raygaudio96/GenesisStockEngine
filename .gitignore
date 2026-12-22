@@ -1,0 +1,14 @@
+.venv/
+__pycache__/
+.*_cache/
+.env
+.env.*
+!.env.example
+.private-terms
+.vercel/
+
+# Purchased market data and real portfolios never belong here.
+data/
+private/
+*.csv
+*.parquet
