@@ -15,6 +15,7 @@ from scripts.check_private import problems
         "someone" + "@gmail.com",
         "someone" + "@github.com",
         "not-noreply" + "@github.com",
+        "nnoreply" + "@github.com",
         "Checking (.." + ".1234)",
         "/Us" + "ers/someone/file",
         "https://app.notion" + ".com/p/abc",
