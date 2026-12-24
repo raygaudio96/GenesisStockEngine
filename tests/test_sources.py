@@ -135,6 +135,27 @@ def test_sections_skip_the_table_of_contents() -> None:
     assert sec.risk_factors("Item 1A. Risk Factors\nSee our annual report.") is None
 
 
+def test_a_discussion_with_no_item_number_is_found() -> None:
+    title = "Management\u2019s Discussion and Analysis of Financial\nCondition and Results"
+    results, page = "Sales rose this quarter. " * 100, "Costs fell this quarter. " * 100
+    risk = "Quantitative and Qualitative Disclosures about Market Risk\nSee our annual report.\n"
+    text = (
+        f"Notes to the accounts.\n{title}\n{results}\n25\n{title}\n{page}\n{risk}"
+        "Controls and Procedures\nThey work.\nPART II. OTHER INFORMATION\n"
+        "Item 2. Unregistered Sales of Equity Securities\nNone"
+    )
+    found = sec.results_discussion(text, "10-Q")
+    assert found is not None and found.startswith("Management") and "Sales rose" in found
+    assert found.endswith("Costs fell this quarter.")
+    # Morgan Stanley leaves "Market" out of the closing heading.
+    assert sec.results_discussion(text.replace("Market Risk", "Risk"), "10-Q") == found
+    # A numbered heading still wins, and a section with no visible end is left out.
+    numbered = f"Item 2. Management\u2019s Discussion\n{page}\nItem 3. Market Risk\n{text}"
+    first = sec.results_discussion(numbered, "10-Q")
+    assert first is not None and first.startswith("Item 2.") and "Sales rose" not in first
+    assert sec.results_discussion(f"{title}\n{results}", "10-Q") is None
+
+
 def test_one_row_per_company_in_the_price_feeds_spelling() -> None:
     rows = {
         "0": {"cik_str": 1, "ticker": "FERN-B", "title": "Fernwood"},
