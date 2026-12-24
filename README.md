@@ -14,7 +14,7 @@ It suggests. It never trades.
 | Live ranking of the largest US companies | Working, on SEC filings and daily prices |
 | Research notes from filings | Built. Tested with scripted replies, not yet with a real model |
 | Paper portfolios | Built. No picks recorded yet |
-| Backtest | Works on invented data. Not yet run on real history |
+| Backtest | Works on invented data. Loads real history, but not yet run on it |
 | Evals | Not written |
 
 So there is no claim here about returns, or about how well the notes read a filing.
@@ -32,6 +32,8 @@ So there is no claim here about returns, or about how well the notes read a fili
 | `research/paper.py` | Paper picks that can't be backdated or changed quietly. |
 | `research/market.py` | Market history that can't be read past a given day. |
 | `research/backtest.py` | Follows a ranking month by month, with costs and failed companies. |
+| `sources/sharadar.py` | Loads S&P 500 history with failed companies and as-reported figures. |
+| `research/history.py` | Runs the backtest on that history and records every run. |
 | `research/ledger.py` | Records every version tried. The test years can be used once. |
 | `tests/test_research.py` | Each test is a way that backtests usually lie. |
 
@@ -59,7 +61,17 @@ uv run --env-file .env python -m research.paper record  # before the market open
 uv run --env-file .env python -m research.paper report
 ```
 
-All of that is saved in `data/`, which git ignores: the prices are licensed for private use.
+The backtest on real history needs a [Sharadar](https://sharadar.com) subscription, except for the
+first line, which checks the loading on their free sample:
+
+```sh
+uv run python -m research.history sample
+uv run --env-file .env python -m research.history tuning --note "what this run tries"
+uv run --env-file .env python -m research.history test --spend   # once, ever
+```
+
+All of that is saved in `data/`, which git ignores: the prices and history are licensed for private
+use. The record of backtest runs, `research/runs.jsonl`, holds only summary results.
 
 ## What the live ranking leaves out
 
