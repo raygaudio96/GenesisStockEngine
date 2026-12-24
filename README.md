@@ -56,10 +56,13 @@ The monthly steps, after copying `.env.example` to `.env` and filling it in:
 
 ```sh
 uv run --env-file .env python -m research.live          # rank the 500 largest
-uv run --env-file .env python -m research.paper notes   # shows the most it could cost; --yes runs it
 uv run --env-file .env python -m research.paper record  # before the market opens
 uv run --env-file .env python -m research.paper report
 ```
+
+Those steps are free. A third paper portfolio, which drops the picks a research note flags, costs
+money for the notes: run `research.paper notes` to see the most it could cost, then
+`record --with-notes`. A record keeps whichever way it began.
 
 The backtest on real history needs a [Sharadar](https://sharadar.com) subscription, except for the
 first line, which checks the loading on their free sample:
