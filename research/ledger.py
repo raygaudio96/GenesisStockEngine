@@ -17,6 +17,7 @@ from typing import Any, Literal
 
 from research import backtest, market, ranking
 from research.backtest import Settings, Summary
+from sources import sharadar
 
 Period = Literal["tuning", "test"]
 PERIODS: dict[Period, tuple[date, date]] = {
@@ -31,7 +32,7 @@ class SpentError(Exception):
 
 def version_of(settings: Settings) -> str:
     """Changes when the settings or any of the code behind a result changes."""
-    source = "".join(inspect.getsource(m) for m in (market, ranking, backtest))
+    source = "".join(inspect.getsource(m) for m in (market, ranking, backtest, sharadar))
     text = json.dumps(asdict(settings), sort_keys=True) + source
     return hashlib.sha256(text.encode()).hexdigest()[:12]
 
