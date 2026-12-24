@@ -22,15 +22,14 @@ from anthropic.types import (
     MessageParam,
     OutputConfigParam,
     ToolResultBlockParam,
-    Usage,
 )
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from engine import fallback, figures, prompt, wording
-from engine.config import PRICES, Limits, ModelSettings
+from engine.config import Limits, ModelSettings, cost_of
 from engine.manager import Manager
 from engine.portfolio import Portfolio
-from engine.tools import DEFINITIONS, ToolCall, run_tool
+from engine.tools import DEFINITIONS, Stocks, ToolCall, run_tool
 from engine.trace import Trace
 
 log = logging.getLogger("engine.agent")
@@ -86,6 +85,7 @@ class _Stop(Exception):
 class _Run:
     manager: Manager
     question: str
+    stocks: Stocks = field(default_factory=Stocks)
     calls: list[ToolCall] = field(default_factory=list)
 
     @property
@@ -119,24 +119,16 @@ def review(draft: Draft, run: _Run) -> list[str]:
     return problems
 
 
-def cost_of(model: str, usage: Usage) -> float:
-    price = PRICES[model]
-    return (
-        usage.input_tokens * price.input
-        + usage.output_tokens * price.output
-        + (usage.cache_read_input_tokens or 0) * price.cache_read
-        + (usage.cache_creation_input_tokens or 0) * price.cache_write
-    ) / 1_000_000
-
-
 class Agent:
     def __init__(self, client: anthropic.Anthropic, settings: ModelSettings) -> None:
         self._client = client
         self._settings = settings
 
-    def ask(self, question: str, portfolio: Portfolio, trace: Trace) -> Answer:
+    def ask(
+        self, question: str, portfolio: Portfolio, trace: Trace, stocks: Stocks | None = None
+    ) -> Answer:
         began = time.monotonic()
-        run = _Run(Manager(portfolio), question)
+        run = _Run(Manager(portfolio), question, stocks or Stocks())
         stats = Stats(model=self._settings.model)
         trace.start(question)
 
@@ -249,7 +241,8 @@ class Agent:
                     "cache_read_input_tokens": reply.usage.cache_read_input_tokens or 0,
                     "cache_creation_input_tokens": reply.usage.cache_creation_input_tokens or 0,
                 }
-        except anthropic.APIError as error:
+        except (anthropic.AnthropicError, TypeError) as error:
+            # TypeError is how the SDK says there are no credentials.
             # The SDK has already retried what's worth retrying. Log the kind and request id,
             # never the message: it can quote the request.
             log.error(
@@ -271,7 +264,7 @@ class Agent:
             if len(run.calls) >= self._limits.max_tool_calls:
                 raise _Stop("tool_call_limit")
             with trace.step("tool", block.name, block.input) as step:
-                call = run_tool(run.manager, block.name, dict(block.input))
+                call = run_tool(run.manager, block.name, dict(block.input), run.stocks)
                 step["output"] = call.result
                 step["status"] = "ok" if call.ok else "rejected"
             run.calls.append(call)

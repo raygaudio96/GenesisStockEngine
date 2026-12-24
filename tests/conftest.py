@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -13,6 +14,13 @@ from engine.sample import sample_portfolio
 @pytest.fixture(scope="session")
 def manager() -> Manager:
     return Manager(sample_portfolio())
+
+
+@pytest.fixture(autouse=True)
+def data_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Tests never read or write the real data folder."""
+    monkeypatch.setenv("GENESIS_DATA_DIR", str(tmp_path / "data"))
+    return tmp_path / "data"
 
 
 def tool_use(name: str, /, **args: Any) -> dict[str, Any]:

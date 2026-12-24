@@ -9,10 +9,15 @@ from __future__ import annotations
 
 import math
 import random
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from itertools import pairwise
 
+from engine.stocks import Measure, Snapshot, StockRow
 from research.market import Filing, Market, Stock
+from research.ranking import rank
+
+FIRST = ["Amber", "Birch", "Copper", "Dune", "Elm", "Fjord", "Granite", "Harbor", "Indigo", "Jade"]
+SECOND = ["Foods", "Robotics", "Freight", "Health", "Tools", "Media"]
 
 
 def trading_days(start: date, years: int) -> list[date]:
@@ -57,4 +62,46 @@ def _stock(
         filings.append(Filing(days[i], quality * 1e9, 1e9, yield_ * prices[i] * shares))
     return Stock(
         ticker, days[:life], prices, [p * shares for p in prices], filings, [(days[0], None)]
+    )
+
+
+def invented_snapshot(today: date) -> Snapshot:
+    """A ranking of sixty companies that don't exist, for the public demo."""
+    market = invented_market(edge=0.1, stocks=60, years=2, seed=7)
+    view = market.as_of(market.days[-1])
+    moved = today - view.day
+    rows = []
+    for place, r in enumerate(rank(view), 1):
+        n, filing = int(r.ticker[1:]), view.filing(r.ticker)
+        assert filing is not None and r.places is not None
+        value, quality, momentum = (
+            Measure(percent=round(raw * 100, 1), place=round(at * 100))
+            for raw, at in (
+                (r.measures.value, r.places.value),
+                (r.measures.quality, r.places.quality),
+                (r.measures.momentum, r.places.momentum),
+            )
+        )
+        rows.append(
+            StockRow(
+                rank=place,
+                ticker=r.ticker,
+                name=f"{FIRST[n % 10]} {SECOND[n // 10]}",
+                cik=0,
+                score=round(r.score * 100),
+                value=value,
+                quality=quality,
+                momentum=momentum,
+                market_cap=round(view.market_cap(r.ticker)),
+                filed=filing.filed + moved,
+            )
+        )
+    return Snapshot(
+        as_of=today,
+        made_at=datetime.now(UTC),
+        source="invented",
+        notice="These companies are invented. The ranking shows how the rules work, nothing else.",
+        considered=60,
+        left_out={"stopped trading": 60 - len(rows)},
+        rows=rows,
     )

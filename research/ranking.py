@@ -9,8 +9,9 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import date
 
-from research.market import View
+from research.market import Filing, View
 
 YEAR = 252
 MONTH = 21
@@ -33,24 +34,30 @@ class Ranked:
     ticker: str
     score: float
     measures: Measures
+    #: Where each measure falls among the rest: 0 is lowest, 1 is highest.
+    places: Measures | None = None
 
 
 #: Best first.
 Ranking = Callable[[View], list[Ranked]]
 
 
-def measure(view: View, ticker: str) -> Measures | None:
+def measures_of(
+    filing: Filing | None, cap: float, momentum: float | None, day: date
+) -> Measures | None:
     """None when any input is missing. Banks report no gross profit, so they are left out."""
-    filing = view.filing(ticker)
-    momentum = view.past_return(ticker, YEAR, MONTH)
-    cap = view.market_cap(ticker)
     if filing is None or momentum is None or cap <= 0:
         return None
-    if (view.day - filing.filed).days > MAX_FILING_AGE_DAYS:
+    if (day - filing.filed).days > MAX_FILING_AGE_DAYS:
         return None
     if filing.gross_profit is None or not filing.assets or filing.free_cash_flow is None:
         return None
     return Measures(filing.free_cash_flow / cap, filing.gross_profit / filing.assets, momentum)
+
+
+def measure(view: View, ticker: str) -> Measures | None:
+    momentum = view.past_return(ticker, YEAR, MONTH)
+    return measures_of(view.filing(ticker), view.market_cap(ticker), momentum, view.day)
 
 
 def percentiles(values: dict[str, float]) -> dict[str, float]:
@@ -65,11 +72,23 @@ def percentiles(values: dict[str, float]) -> dict[str, float]:
     return {t: (places[v][0] + places[v][-1]) / 2 / top for t, v in values.items()}
 
 
-def rank(view: View) -> list[Ranked]:
-    found = {t: m for t in view.members() if (m := measure(view, t)) is not None}
+def score(found: dict[str, Measures]) -> list[Ranked]:
+    """The backtest and the live list both end here, so they can't drift apart."""
     value = percentiles({t: m.value for t, m in found.items()})
     quality = percentiles({t: m.quality for t, m in found.items()})
     momentum = percentiles({t: m.momentum for t, m in found.items()})
-    rows = [Ranked(t, (value[t] + quality[t] + momentum[t]) / 3, m) for t, m in found.items()]
+    rows = [
+        Ranked(
+            t,
+            (value[t] + quality[t] + momentum[t]) / 3,
+            m,
+            Measures(value[t], quality[t], momentum[t]),
+        )
+        for t, m in found.items()
+    ]
     # The ticker breaks ties, so a rerun always gives the same list.
     return sorted(rows, key=lambda r: (-r.score, r.ticker))
+
+
+def rank(view: View) -> list[Ranked]:
+    return score({t: m for t in view.members() if (m := measure(view, t)) is not None})
