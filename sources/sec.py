@@ -302,17 +302,28 @@ _RESULTS = {
     "10-K": (r"item\s*7\b[\s.:\u2014-]*management", r"item\s*(?:7a|8)\b"),
     "10-Q": (r"item\s*2\b[\s.:\u2014-]*management", r"item\s*(?:3|4)\b"),
 }
+#: Some companies, such as Colgate, title the discussion but leave out its item number.
+_UNNUMBERED = (
+    r"management.s\s+discussion\s+and\s+analysis\b.{0,80}$",
+    r"(?:quantitative\s+and\s+qualitative\s+disclosures?\s+about\s+(?:market\s+)?risk"
+    r"|controls\s+and\s+procedures|part\s+ii\b|item\s*(?:3|4|7a|8)\b).{0,80}$",
+)
 #: Shorter than this is a table of contents or a pointer to another document.
 _SHORTEST = 2_000
 
 
-def _between(text: str, start: str, end: str) -> str | None:
-    """The longest stretch between the two headings, which skips the table of contents."""
+def _between(text: str, start: str, end: str, must_end: bool = False) -> str | None:
+    """The longest stretch between the two headings, which skips the table of contents.
+
+    With `must_end`, a stretch with no closing heading is dropped instead of running to the
+    end of the report, where it would take in other sections.
+    """
     ends = [m.start() for m in re.finditer(rf"^{end}", text, re.I | re.M)]
-    found = [
-        text[m.start() : next((e for e in ends if e > m.end()), len(text))]
-        for m in re.finditer(rf"^{start}", text, re.I | re.M)
-    ]
+    found = []
+    for m in re.finditer(rf"^{start}", text, re.I | re.M):
+        stop = next((e for e in ends if e > m.end()), None)
+        if stop is not None or not must_end:
+            found.append(text[m.start() : stop])
     best = max(found, key=len, default="")
     return best.strip() if len(best) >= _SHORTEST else None
 
@@ -322,4 +333,4 @@ def risk_factors(text: str) -> str | None:
 
 
 def results_discussion(text: str, form: str) -> str | None:
-    return _between(text, *_RESULTS[form])
+    return _between(text, *_RESULTS[form]) or _between(text, *_UNNUMBERED, must_end=True)
