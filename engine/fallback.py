@@ -33,7 +33,21 @@ def _review(r: dict[str, Any]) -> str:
     return f"You have {r['invested']} invested. " + " ".join(r["issues"])
 
 
+def _rank(r: dict[str, Any]) -> str:
+    top = ", ".join(f"{s['rank']}. {s['name']} ({s['ticker']})" for s in r["top"])
+    return f"Ranked highest as of {r['prices_as_of']}: {top}. {r['what_it_means']}"
+
+
+def _look_up(r: dict[str, Any]) -> str:
+    return (
+        f"{r['name']} ({r['ticker']}) ranks {r['rank']} of {r['companies_ranked']}. "
+        f"{r['what_it_means']} {r['rules_on_picks']}"
+    )
+
+
 _WRITERS = {
+    "rank_stocks": _rank,
+    "look_up_stock": _look_up,
     "check_trade": _trade,
     "plan_new_money": _new_money,
     "review_portfolio": _review,

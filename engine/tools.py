@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Annotated, Any, Literal
 
@@ -16,7 +16,9 @@ from anthropic.types import ToolParam
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from engine.manager import Manager, Side, Split
+from engine.notes import Note
 from engine.portfolio import Account
+from engine.stocks import Measure, Snapshot, StockRow
 from engine.wording import day, money, percent
 
 Verdict = Literal["allowed", "blocked"]
@@ -42,6 +44,26 @@ class TradeInput(_Input):
     ticker: Annotated[str, Field(pattern=r"^[A-Za-z][A-Za-z0-9.\-]{0,9}$")]
     amount: Amount
     account: str
+
+
+class RankInput(_Input):
+    count: Annotated[int, Field(ge=1, le=10)]
+
+
+class LookUpInput(_Input):
+    ticker: Annotated[str, Field(pattern=r"^[A-Za-z][A-Za-z0-9.\-]{0,9}$")]
+
+
+def _no_note(_: str) -> Note | None:
+    return None
+
+
+@dataclass(frozen=True)
+class Stocks:
+    """The ranking and notes a question may draw on. Empty unless the caller supplies them."""
+
+    snapshot: Snapshot | None = None
+    note_for: Callable[[str], Note | None] = field(default=_no_note)
 
 
 class ToolError(Exception):
@@ -143,6 +165,78 @@ def check_trade(manager: Manager, args: TradeInput) -> Result:
     return result
 
 
+def _ranking(stocks: Stocks) -> Snapshot:
+    if stocks.snapshot is None:
+        raise ToolError("No stock ranking has been made yet.")
+    return stocks.snapshot
+
+
+def _pick_rules(manager: Manager) -> str:
+    rules = manager.portfolio.rules
+    if rules.max_all_picks_pct == 0:
+        return "Your rules allow no new single-stock picks."
+    return (
+        f"Your rules limit one pick to {percent(rules.max_one_pick_pct)} of the portfolio and "
+        f"all picks together to {percent(rules.max_all_picks_pct)}."
+    )
+
+
+def _measure(m: Measure) -> Result:
+    return {"figure": f"{m.percent:.1f}%", "beats": f"{m.place}% of ranked companies"}
+
+
+def _row(r: StockRow) -> Result:
+    return {
+        "rank": r.rank,
+        "ticker": r.ticker,
+        "name": r.name,
+        "score_out_of_100": r.score,
+        "cash_return": _measure(r.value),
+        "gross_profit_on_assets": _measure(r.quality),
+        "past_year_price_change": _measure(r.momentum),
+        "figures_filed": day(r.filed),
+    }
+
+
+def rank_stocks(manager: Manager, stocks: Stocks, args: RankInput) -> Result:
+    ranking = _ranking(stocks)
+    return {
+        "prices_as_of": day(ranking.as_of),
+        "companies_ranked": len(ranking.rows),
+        "companies": "invented for the demo" if ranking.source == "invented" else "real",
+        "top": [_row(r) for r in ranking.rows[: args.count]],
+        "what_it_means": ranking.notice,
+        "rules_on_picks": _pick_rules(manager),
+    }
+
+
+def look_up_stock(manager: Manager, stocks: Stocks, args: LookUpInput) -> Result:
+    ranking = _ranking(stocks)
+    row = ranking.find(args.ticker)
+    if row is None:
+        raise ToolError(
+            f"{args.ticker.upper()} isn't ranked. Funds, foreign companies, banks, insurers and "
+            "companies missing a figure the rules need are left out."
+        )
+    result: Result = _row(row) | {
+        "prices_as_of": day(ranking.as_of),
+        "companies_ranked": len(ranking.rows),
+        "what_it_means": ranking.notice,
+        "rules_on_picks": _pick_rules(manager),
+    }
+    note = stocks.note_for(row.ticker)
+    if note is None:
+        return result | {"research_note": "none written yet"}
+    return result | {
+        "research_note": {
+            "case_for": [p.point for p in note.case_for],
+            "case_against": [p.point for p in note.case_against],
+            "flag": note.flag_reason.point if note.flag_reason else "none",
+            "newest_report_read": day(note.newest_report),
+        }
+    }
+
+
 def _definition(name: str, description: str, properties: dict[str, Any]) -> ToolParam:
     # strict: the API holds the model to this schema. Pydantic still checks it below.
     return {
@@ -190,6 +284,18 @@ DEFINITIONS: list[ToolParam] = [
             "account": _ACCOUNT,
         },
     ),
+    _definition(
+        "rank_stocks",
+        "The top of the stock ranking, which fixed rules make from cash return, gross profit on "
+        "assets and past-year price change. Call it when the person asks what ranks highest.",
+        {"count": {"type": "integer", "description": "How many to list, 1 to 10."}},
+    ),
+    _definition(
+        "look_up_stock",
+        "One stock's rank, the measures behind it, and its research note if there is one. Call "
+        "it when the person asks about a company's rank or what its filings say.",
+        {"ticker": {"type": "string", "description": "The ticker symbol, in capitals."}},
+    ),
 ]
 
 
@@ -213,24 +319,34 @@ class ToolCall:
 
 def _bind[T: BaseModel](
     model: type[T], run: Callable[[Manager, T], Result]
-) -> Callable[[Manager, dict[str, Any]], Result]:
-    return lambda manager, raw: run(manager, model.model_validate(raw))
+) -> Callable[[Manager, Stocks, dict[str, Any]], Result]:
+    return lambda manager, _, raw: run(manager, model.model_validate(raw))
+
+
+def _bind_stocks[T: BaseModel](
+    model: type[T], run: Callable[[Manager, Stocks, T], Result]
+) -> Callable[[Manager, Stocks, dict[str, Any]], Result]:
+    return lambda manager, stocks, raw: run(manager, stocks, model.model_validate(raw))
 
 
 _RUNNERS = {
     "review_portfolio": _bind(ReviewInput, review_portfolio),
     "plan_new_money": _bind(NewMoneyInput, plan_new_money),
     "check_trade": _bind(TradeInput, check_trade),
+    "rank_stocks": _bind_stocks(RankInput, rank_stocks),
+    "look_up_stock": _bind_stocks(LookUpInput, look_up_stock),
 }
 
 
-def run_tool(manager: Manager, name: str, raw: dict[str, Any]) -> ToolCall:
+def run_tool(
+    manager: Manager, name: str, raw: dict[str, Any], stocks: Stocks | None = None
+) -> ToolCall:
     """Run one call. A bad call comes back as an error the model can correct."""
     runner = _RUNNERS.get(name)
     if runner is None:
         return ToolCall(name, raw, {"error": f"There is no tool named {name!r}."}, ok=False)
     try:
-        return ToolCall(name, raw, runner(manager, raw), ok=True)
+        return ToolCall(name, raw, runner(manager, stocks or Stocks(), raw), ok=True)
     except ToolError as error:
         message = str(error)
     except ValidationError as error:

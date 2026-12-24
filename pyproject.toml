@@ -26,7 +26,7 @@ select = ["E", "F", "I", "B", "UP", "SIM", "RUF"]
 
 [tool.mypy]
 strict = true
-files = ["engine", "research", "scripts"]
+files = ["engine", "research", "scripts", "sources"]
 
 [tool.vercel]
 entrypoint = "engine.api:app"

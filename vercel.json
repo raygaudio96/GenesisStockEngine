@@ -3,7 +3,7 @@
   "functions": {
     "engine/api.py": {
       "maxDuration": 120,
-      "excludeFiles": "{tests/**,research/**,scripts/**,evals/**}"
+      "excludeFiles": "{tests/**,scripts/**,data/**}"
     }
   }
 }

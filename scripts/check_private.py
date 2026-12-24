@@ -22,7 +22,9 @@ PATTERNS = {
     r"|\bAIza[\w-]{20}|-----BEGIN [A-Z ]*PRIVATE KEY",
     "a key with a value": r"(?i)(?:key|token|secret|password)[\"']?\s*[=:]\s*[\"']?"
     r"(?=[\w-]*\d)(?=[\w-]*[a-z])[\w-]{20,}",
-    "an email address": r"[\w.+-]+@(?!example\.com|anthropic\.com|users\.noreply\.github\.com)"
+    # GitHub signs the merges it makes as noreply@github.com. In code, that can follow a "\\n".
+    "an email address": r"(?<![\w.+-])(?!(?:(?<=\\)n)?noreply@github\.com\b)[\w.+-]+@"
+    r"(?!example\.com|anthropic\.com|users\.noreply\.github\.com)"
     r"[\w-]+\.[a-z]{2,}\b",
     "the end of an account number": r"(?:\.{3}|\u2026|[xX*]{3,})\s?\d{4}\b",
     "a long number": r"(?<![\w.])\d{9,}(?![\w.])",

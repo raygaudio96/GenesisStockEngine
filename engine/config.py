@@ -6,6 +6,8 @@ import os
 from dataclasses import dataclass
 from typing import Literal, cast, get_args
 
+from anthropic.types import Usage
+
 Effort = Literal["low", "medium", "high"]
 
 
@@ -26,6 +28,16 @@ PRICES = {
     "claude-sonnet-5-6": Price(2.00, 10.00, 0.10, 2.50),
     "claude-haiku-5-5": Price(0.10, 0.50, 0.01, 0.125),
 }
+
+
+def cost_of(model: str, usage: Usage) -> float:
+    price = PRICES[model]
+    return (
+        usage.input_tokens * price.input
+        + usage.output_tokens * price.output
+        + (usage.cache_read_input_tokens or 0) * price.cache_read
+        + (usage.cache_creation_input_tokens or 0) * price.cache_write
+    ) / 1_000_000
 
 
 @dataclass(frozen=True)

@@ -6,9 +6,18 @@ to run, and explains the result, and code rejects any figure it didn't get from 
 
 It suggests. It never trades.
 
-**Status:** early. The portfolio checks, the question loop and the backtest engine work on
-invented data. The backtest hasn't been run on real market data yet, so there is no claim here
-about returns. Research notes, evals and the demo page are next.
+**Status:** early. What works, and what hasn't been shown yet:
+
+| Part | State |
+| --- | --- |
+| Portfolio checks and the question loop | Working, tested on invented data |
+| Live ranking of the largest US companies | Working, on SEC filings and daily prices |
+| Research notes from filings | Built. Tested with scripted replies, not yet with a real model |
+| Paper portfolios | Built. No picks recorded yet |
+| Backtest | Works on invented data. Not yet run on real history |
+| Evals | Not written |
+
+So there is no claim here about returns, or about how well the notes read a filing.
 
 ## Look here first
 
@@ -17,6 +26,10 @@ about returns. Research notes, evals and the demo page are next.
 | `engine/manager.py` | The portfolio math and the rule checks. No AI. |
 | `engine/agent.py` | The tool loop, its limits, and what happens when the model gets it wrong. |
 | `engine/figures.py` | Rejects any number the tools didn't return. |
+| `engine/notes.py` | The case for and against a stock. Every quote must be in the filing. |
+| `sources/sec.py` | Turns raw SEC filings into figures, using only what was known that day. |
+| `research/live.py` | Ranks real companies with the same code the backtest uses. |
+| `research/paper.py` | Paper picks that can't be backdated or changed quietly. |
 | `research/market.py` | Market history that can't be read past a given day. |
 | `research/backtest.py` | Follows a ranking month by month, with costs and failed companies. |
 | `research/ledger.py` | Records every version tried. The test years can be used once. |
@@ -29,6 +42,35 @@ uv sync
 uv run pytest
 git config core.hooksPath .githooks   # checks for private data before each push
 ```
+
+The API and demo page, at http://localhost:8000 (`/docs` lists every endpoint):
+
+```sh
+ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart
+uv run uvicorn engine.api:app --port 8000
+```
+
+The monthly steps, after copying `.env.example` to `.env` and filling it in:
+
+```sh
+uv run --env-file .env python -m research.live          # rank the 500 largest
+uv run --env-file .env python -m research.paper notes   # shows the most it could cost; --yes runs it
+uv run --env-file .env python -m research.paper record  # before the market opens
+uv run --env-file .env python -m research.paper report
+```
+
+All of that is saved in `data/`, which git ignores: the prices are licensed for private use.
+
+## What the live ranking leaves out
+
+- Banks, insurers, and other companies that don't report a gross profit or its parts.
+- Foreign companies that don't file 10-Ks and 10-Qs.
+- Oil producers and insurers whose tagged costs leave out their main ones, unless they state gross
+  profit themselves.
+- Dividends, in the momentum measure. The backtest includes them.
+
+It takes the largest companies by market value, not the S&P 500's members. Companies also draw
+the line around "cost of revenue" differently, so gross profit isn't perfectly comparable.
 
 The portfolio in this repo is invented. See [SECURITY.md](SECURITY.md) for how it stays that way.
 
