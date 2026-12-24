@@ -60,6 +60,7 @@ class Snapshot(_Saved):
 
 
 class PaperLine(_Saved):
+    #: "rules_without_flagged" is there only when the picks were recorded with research notes.
     name: Literal["rules", "rules_without_flagged", "index"]
     #: What $100 put in at the start is worth.
     value: float
@@ -67,7 +68,7 @@ class PaperLine(_Saved):
 
 
 class PaperReport(_Saved):
-    """Three paper portfolios that started together. No money is involved."""
+    """Paper portfolios that started together. No money is involved."""
 
     started: date
     as_of: date

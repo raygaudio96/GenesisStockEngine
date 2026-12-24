@@ -1,12 +1,17 @@
 """The forward test: paper picks, recorded before the market opens, and what became of them.
 
-    uv run --env-file .env python -m research.paper notes    what the notes would cost
-    uv run --env-file .env python -m research.paper notes --yes
     uv run --env-file .env python -m research.paper record
     uv run --env-file .env python -m research.paper report
 
-Three portfolios start together: the rules alone, the rules without the stocks a note flagged,
-and an S&P 500 fund. The gap between the first two is what the model's reading was worth.
+Two portfolios start together: the ranking's picks and an S&P 500 fund. Both steps are free.
+
+A third is optional: the picks without the stocks a research note flagged. Its gap to the first
+is what the model's reading was worth. The notes cost money, so it has to be asked for, and
+from the first month, because adding it later would compare different stretches of time.
+
+    uv run --env-file .env python -m research.paper notes    what the notes would cost
+    uv run --env-file .env python -m research.paper notes --yes
+    uv run --env-file .env python -m research.paper record --with-notes
 
 Picks count from the first open after they were recorded, so they can't be made with
 hindsight. Each entry carries the fingerprint of the one before it, so an old pick can't be
@@ -83,10 +88,11 @@ class Record:
     def add(
         self,
         snapshot: Snapshot,
-        note_for: Callable[[str], Note | None],
+        note_for: Callable[[str], Note | None] | None,
         now: datetime,
         settings: Settings | None = None,
     ) -> Entry:
+        """Without `note_for`, the picks are recorded as not checked against any notes."""
         settings = settings or Settings()
         entries = self.entries()
         month = now.astimezone(NEW_YORK).strftime("%Y-%m")
@@ -96,20 +102,12 @@ class Record:
             raise PaperError("the ranking is too old; run research.live again")
         if any(e["month"] == month for e in entries):
             raise PaperError(f"picks for {month} are already recorded, and can't be changed")
+        if entries and (entries[0]["flags"] is None) != (note_for is None):
+            began = "without" if note_for else "with"
+            raise PaperError(f"this record began {began} notes, and has to carry on that way")
 
         picks = self.picks_for(snapshot, settings)
-        rows = {r.ticker: r for r in snapshot.rows}
-        flags, missing = dict[str, str](), list[str]()
-        for ticker in picks:
-            note = note_for(ticker)
-            if note is None or not is_current(note, rows[ticker].filed, now):
-                missing.append(ticker)
-            elif note.flag != "none":
-                flags[ticker] = note.flag
-        if missing:
-            # Starting without them would leave the second portfolio with nothing to test.
-            raise PaperError(f"no current research note for: {', '.join(missing)}")
-
+        flags = None if note_for is None else _flags(picks, snapshot, note_for, now)
         entry: Entry = {
             "month": month,
             "made_at": now.astimezone(UTC).isoformat(timespec="seconds"),
@@ -125,6 +123,23 @@ class Record:
         with self._path.open("a") as file:
             file.write(json.dumps(entry) + "\n")
         return entry
+
+
+def _flags(
+    picks: list[str], snapshot: Snapshot, note_for: Callable[[str], Note | None], now: datetime
+) -> dict[str, str]:
+    rows = {r.ticker: r for r in snapshot.rows}
+    flags, missing = dict[str, str](), list[str]()
+    for ticker in picks:
+        note = note_for(ticker)
+        if note is None or not is_current(note, rows[ticker].filed, now):
+            missing.append(ticker)
+        elif note.flag != "none":
+            flags[ticker] = note.flag
+    if missing:
+        # An unread pick would look like one the notes had cleared.
+        raise PaperError(f"no current research note for: {', '.join(missing)}")
+    return flags
 
 
 def is_current(note: Note, figures_filed: date, now: datetime) -> bool:
@@ -174,21 +189,25 @@ def follow(
     opens: Callable[[date], dict[str, float]],
     closes: Callable[[date], dict[str, float]],
 ) -> PaperReport:
-    """Value the three portfolios. Prices are split-adjusted and leave out dividends for all."""
+    """Value the portfolios. Prices are split-adjusted and leave out dividends for all."""
     started = [(e, d) for e in entries if (d := first_open_after(_made(e), days)) is not None]
     if not started:
         raise PaperError("no market day has finished since the first picks were recorded")
     cost = started[0][0]["settings"]["cost"]
-    rules, unflagged, index = _Book(cost), _Book(cost), _Book(cost)
+    rules, index = _Book(cost), _Book(cost)
+    unflagged = None if started[0][0]["flags"] is None else _Book(cost)
     for entry, day in started:
         prices = opens(day)
         if CLOCK not in prices:
             raise PaperError(f"no prices for {day}")
         rules.trade_to(entry["rules"], prices)
-        unflagged.trade_to([t for t in entry["rules"] if t not in entry["flags"]], prices)
+        if unflagged:
+            unflagged.trade_to([t for t in entry["rules"] if t not in entry["flags"]], prices)
         index.trade_to([CLOCK], prices)
     final = closes(days[-1])
-    books = {"rules": rules, "rules_without_flagged": unflagged, "index": index}
+    books = {"rules": rules, "index": index}
+    if unflagged:
+        books = {"rules": rules, "rules_without_flagged": unflagged, "index": index}
     for book in books.values():
         book.mark(final)
     return PaperReport(
@@ -251,6 +270,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Paper picks. No money is involved.")
     parser.add_argument("step", choices=["notes", "record", "report"])
     parser.add_argument("--yes", action="store_true", help="spend money on the notes")
+    parser.add_argument(
+        "--with-notes", action="store_true", help="also follow the picks no note flagged"
+    )
     args = parser.parse_args()
     now, record = datetime.now(UTC), Record(data_dir() / "paper.jsonl")
     try:
@@ -272,8 +294,9 @@ def main() -> int:
             raise PaperError("there is no ranking; run research.live first")
         if args.step == "notes":
             return write_notes(snapshot, record, now, args.yes)
-        entry = record.add(snapshot, load_note, now)
-        print(f"Recorded {len(entry['rules'])} picks, {len(entry['flags'])} flagged.")
+        entry = record.add(snapshot, load_note if args.with_notes else None, now)
+        checked = f"{len(entry['flags'])} flagged" if args.with_notes else "no notes used"
+        print(f"Recorded {len(entry['rules'])} picks, {checked}.")
         print(f"Fingerprint: {entry['fingerprint']}")
         return 0
     except (PaperError, PriceError, SecError) as error:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
@@ -67,6 +68,33 @@ def test_picks_need_a_current_note_each(record: Record) -> None:
     with pytest.raises(PaperError, match="A, B"):
         record.add(ranking("A", "B"), lambda t: note(t, made=old), NOW, SMALL)
     assert record.entries() == []
+
+
+def test_picks_can_be_recorded_free_without_notes(record: Record) -> None:
+    entry = record.add(ranking("A", "B"), None, NOW, SMALL)
+    # Not the same as notes that flagged nothing.
+    assert entry["rules"] == ["A", "B"] and entry["flags"] is None
+    report = follow(
+        record.entries(),
+        [date(2027, 1, 4), date(2027, 1, 29)],
+        opens=lambda _: {"A": 10, "B": 10, CLOCK: 100},
+        closes=lambda _: {"A": 12, "B": 5, CLOCK: 110},
+    )
+    assert {x.name: x.value for x in report.lines} == pytest.approx(
+        {"rules": 84.915, "index": 109.89}, abs=0.006
+    )
+
+
+@pytest.mark.parametrize("first, then", [(None, note), (note, None)])
+def test_a_record_cannot_start_or_stop_using_notes(
+    record: Record,
+    first: Callable[[str], Note] | None,
+    then: Callable[[str], Note] | None,
+) -> None:
+    later = NOW + timedelta(days=30)
+    record.add(ranking("A", "B"), first, NOW, SMALL)
+    with pytest.raises(PaperError, match="has to carry on"):
+        record.add(ranking("A", "B", made=later), then, later, SMALL)
 
 
 def test_a_month_can_be_recorded_once(record: Record) -> None:
