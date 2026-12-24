@@ -13,6 +13,8 @@ from scripts.check_private import problems
         "sk-" + "ant-api03-abc",
         "API_KEY=" + "a1b2c3d4" * 4,
         "someone" + "@gmail.com",
+        "someone" + "@github.com",
+        "not-noreply" + "@github.com",
         "Checking (.." + ".1234)",
         "/Us" + "ers/someone/file",
         "https://app.notion" + ".com/p/abc",
@@ -35,5 +37,6 @@ def test_private_terms() -> None:
 
 
 def test_ordinary_text_passes() -> None:
-    text = b"KEY = os.environ['ENGINE_API_KEY']\nnoreply@anthropic.com\n$100,000 and 1e9\n"
+    text = b"KEY = os.environ['ENGINE_API_KEY']\n$100,000 and 1e9\n"
+    text += b"noreply@anthropic.com\nnoreply@github.com\n"
     assert list(problems("a.py", text, [])) == []
